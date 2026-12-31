@@ -1,0 +1,12 @@
+# NEVER commit live company data, PII, encrypted vaults, or Excel files to GitHub!
+seed-data.js
+*.xlsx
+*.xlsm
+*.xls
+*.epvault
+*.json
+!firebase.json
+.env
+.env.*
+.DS_Store
+Thumbs.db

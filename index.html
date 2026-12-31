@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="X-Content-Type-Options" content="nosniff" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <title>Ericsson Operations Executive Portal — Web Edition</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23002561'/%3E%3Cstop offset='100%25' stop-color='%230066b3'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Cg transform='rotate(-17 32 32)' fill='%23ffffff'%3E%3Crect x='13' y='15' width='38' height='7.6' rx='3.8'/%3E%3Crect x='13' y='28.2' width='38' height='7.6' rx='3.8'/%3E%3Crect x='13' y='41.4' width='38' height='7.6' rx='3.8'/%3E%3C/g%3E%3C/svg%3E" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Optional Firebase Compat SDK (used only when Cloud Sync & Auth is enabled) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+  <style>
+    :root {
+      --navy: #0f172a;
+      --ericsson: #004b8d;
+      --ericsson-light: #0284c7;
+    }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+    .sidebar-item.active {
+      background: linear-gradient(90deg, rgba(2, 132, 199, 0.28), rgba(0, 75, 141, 0.1));
+      border-left: 3px solid #38bdf8;
+      color: #ffffff;
+    }
+    .table-sticky th {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .kbd {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #334155;
+    }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #e2e8f0; }
+    ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row">
+
+  <!-- Left Executive Sidebar -->
+  <aside class="w-full lg:w-64 bg-[#0f172a] text-slate-300 flex flex-col shrink-0 lg:min-h-screen">
+    <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl shadow-md overflow-hidden shrink-0 ring-1 ring-sky-400/30">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" class="w-full h-full">
+            <defs>
+              <linearGradient id="ericssonLogoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#002561"/>
+                <stop offset="100%" stop-color="#0066b3"/>
+              </linearGradient>
+            </defs>
+            <rect width="64" height="64" rx="14" fill="url(#ericssonLogoGrad)"/>
+            <g transform="rotate(-17 32 32)" fill="#ffffff">
+              <rect x="13" y="15" width="38" height="7.6" rx="3.8"/>
+              <rect x="13" y="28.2" width="38" height="7.6" rx="3.8"/>
+              <rect x="13" y="41.4" width="38" height="7.6" rx="3.8"/>
+            </g>
+          </svg>
+        </div>
+        <div>
+          <div class="text-white font-bold text-sm leading-tight">Ericsson Portal</div>
+          <div class="text-[11px] text-sky-400 font-medium">Joint Sync • Web Edition</div>
+        </div>
+      </div>
+      <button id="mobileMenuBtn" class="lg:hidden text-slate-300 hover:text-white p-1">
+        <i data-lucide="menu" class="w-5 h-5"></i>
+      </button>
+    </div>
+
+    <nav id="sidebarNav" class="hidden lg:flex flex-col flex-1 py-3 space-y-0.5 text-sm">
+      <button data-tab="dashboard" class="sidebar-item active flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="layout-dashboard" class="w-4 h-4 text-sky-400"></i>
+        <span>Executive Dashboard</span>
+      </button>
+      <button data-tab="tracker" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="table-2" class="w-4 h-4 text-sky-400"></i>
+        <span>Live Tracker</span>
+        <span id="navTrackerCount" class="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-sky-300 font-mono">0</span>
+      </button>
+      <button data-tab="entry" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="plus-circle" class="w-4 h-4 text-emerald-400"></i>
+        <span>Entry Hub & Joint Sync</span>
+      </button>
+      <button data-tab="tlpo" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="briefcase" class="w-4 h-4 text-indigo-400"></i>
+        <span>TL PO & Payment Orders</span>
+      </button>
+      <button data-tab="tlmonthly" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="file-bar-chart-2" class="w-4 h-4 text-sky-300"></i>
+        <span>TL Monthly Report</span>
+      </button>
+      <button data-tab="sites" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="radio-tower" class="w-4 h-4 text-emerald-300"></i>
+        <span>Site Tracker & Open</span>
+      </button>
+      <button data-tab="pivot" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="grid-3x3" class="w-4 h-4 text-purple-300"></i>
+        <span>Pivot & SOW Matrix</span>
+      </button>
+      <button data-tab="popending" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="clock-alert" class="w-4 h-4 text-amber-400"></i>
+        <span>PO Pending & GR Queue</span>
+        <span id="navPendingCount" class="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-amber-950 text-amber-300 font-mono">0</span>
+      </button>
+      <button data-tab="health" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="shield-alert" class="w-4 h-4 text-orange-400"></i>
+        <span>Tracker Health Audit</span>
+        <span id="navHealthBadge" class="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-orange-950 text-orange-300 font-mono">0</span>
+      </button>
+      <button data-tab="alerts" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="calendar-check-2" class="w-4 h-4 text-rose-400"></i>
+        <span>Missing TL Alerts</span>
+        <span id="navAlertBadge" class="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 font-mono">0</span>
+      </button>
+      <button data-tab="resources" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="user-cog" class="w-4 h-4 text-violet-400"></i>
+        <span>Resources, Leave & Teams</span>
+        <span id="navLeaveBadge" class="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-violet-950 text-violet-300 font-mono">0</span>
+      </button>
+      <button data-tab="roster" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="users" class="w-4 h-4 text-teal-400"></i>
+        <span>ASP Master Roster</span>
+      </button>
+      <button data-tab="contacts" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="contact-round" class="w-4 h-4 text-cyan-400"></i>
+        <span>Hierarchy & Ericsson</span>
+      </button>
+      <button data-tab="export" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-400"></i>
+        <span>Excel Import / Export</span>
+      </button>
+      <button data-tab="security" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i>
+        <span>Security, Vault & Cloud</span>
+      </button>
+      <button data-tab="settings" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="sliders-horizontal" class="w-4 h-4 text-slate-400"></i>
+        <span>Lists, Emails & Guide</span>
+      </button>
+
+      <div class="mt-auto px-4 pt-4 border-t border-slate-800 space-y-2">
+        <button id="sideExportActivities" class="w-full py-2 px-3 rounded-lg bg-[#004b8d] hover:bg-sky-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition shadow">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span>Export Portal Activities</span>
+        </button>
+        <button id="sideExportTLPO" class="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-2 transition shadow">
+          <i data-lucide="layers" class="w-3.5 h-3.5"></i>
+          <span>Export TL PO Workbook</span>
+        </button>
+        <div class="text-[11px] text-slate-400 text-center pt-1">
+          Press <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-mono">Ctrl+Shift+B</span> for Multi-Filter
+        </div>
+      </div>
+    </nav>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="flex-1 flex flex-col min-w-0">
+    <!-- Top Header Bar -->
+    <header class="bg-white border-b border-slate-200 px-5 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20 shadow-sm">
+      <div>
+        <h1 id="pageTitle" class="text-lg font-bold text-slate-900">Executive Dashboard</h1>
+        <p id="pageSub" class="text-xs text-slate-500">Live synchronized with Ericsson Operations Executive Portal Joint Sync</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="togglePiiBtn" title="Mask National IDs, Phones & Emails for safe screen-sharing" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition">
+          <i data-lucide="eye-off" class="w-3.5 h-3.5 text-emerald-600"></i>
+          <span id="piiBtnLabel">PII Shield: OFF</span>
+        </button>
+        <button id="openMultiFilterBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-2 transition">
+          <i data-lucide="filter" class="w-3.5 h-3.5 text-[#004b8d]"></i>
+          <span>Multi-Site Filter</span>
+          <span class="kbd hidden sm:inline">Ctrl+Shift+B</span>
+        </button>
+        <button id="topExportActivities" class="px-3 py-1.5 rounded-lg bg-[#004b8d] hover:bg-sky-800 text-white text-xs font-semibold flex items-center gap-1.5 transition shadow-sm">
+          <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Export Portal Activities (.xlsx)</span>
+          <span class="sm:hidden">Export Portal</span>
+        </button>
+        <button id="topQuickAdd" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition shadow-sm">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          <span>Log Activity</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Dynamic Page Content -->
+    <main id="mainContent" class="p-4 sm:p-6 flex-1 space-y-5 max-w-[1600px] w-full mx-auto"></main>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-3 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-xl border border-slate-700 flex items-center gap-2.5 max-w-md"></div>
+
+  <!-- Multi-Filter Modal (Ctrl + Shift + B) -->
+  <div id="multiFilterModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+      <div class="bg-[#0f172a] text-white px-5 py-3.5 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="filter" class="w-4 h-4 text-sky-400"></i>
+          <span class="font-bold text-sm">Instant Multi-Filter (Ctrl + Shift + B)</span>
+        </div>
+        <button id="closeMultiFilter" class="text-slate-400 hover:text-white">&times;</button>
+      </div>
+      <div class="p-5 space-y-3 text-sm">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Target Column</label>
+          <select id="mfColumn" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500 outline-none">
+            <option value="ALL">All Columns (Auto-Match Anything)</option>
+            <option value="linkId" selected>Link_ID / Site ID</option>
+            <option value="tl">Team Lead (TL)</option>
+            <option value="poNo">PO Number</option>
+            <option value="pidA">PID-A</option>
+            <option value="uid">UID</option>
+            <option value="sow">SOW</option>
+            <option value="region">Region</option>
+            <option value="poStatus">PO Status</option>
+            <option value="grStatus">GR Status</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">
+            Paste 1 to 1,000+ IDs, Numbers, or Names (new line, comma, or space separated — matches both `-` and `_`)
+          </label>
+          <textarea id="mfInput" rows="6" placeholder="Example:&#10;RRC5911&#10;1015-1366&#10;HWC8298&#10;PAK5576-PAK0941" class="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs focus:ring-2 focus:ring-sky-500 outline-none"></textarea>
+        </div>
+        <div class="flex items-center justify-between pt-2">
+          <button id="mfClearBtn" class="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-semibold">
+            Clear Multi-Filter
+          </button>
+          <div class="flex gap-2">
+            <button id="mfCancelBtn" class="px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-semibold">Cancel</button>
+            <button id="mfApplyBtn" class="px-4 py-2 rounded-lg bg-[#004b8d] hover:bg-sky-800 text-white text-xs font-semibold shadow">
+              Apply Filter Now
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Guided PO Ordered Modal (Replica of POOrderedPopup.bas) -->
+  <div id="poOrderedModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+      <div class="bg-emerald-800 text-white px-5 py-3.5 flex items-center justify-between">
+        <div>
+          <div class="font-bold text-sm">PO Ordered Guided Details</div>
+          <div id="poModalSub" class="text-[11px] text-emerald-200"></div>
+        </div>
+        <button id="closePoModal" class="text-emerald-200 hover:text-white text-lg">&times;</button>
+      </div>
+      <form id="poOrderedForm" class="p-5 space-y-3 text-xs">
+        <input type="hidden" id="poRowId" />
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">1. PO Number</label>
+            <input id="poModNo" type="text" required placeholder="8300018453" class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">2. PO Amount (PKR)</label>
+            <input id="poModAmt" type="number" min="0" step="1" required placeholder="76000" class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">3. PO Creation Date</label>
+            <input id="poModDate" type="date" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">4. GR Number</label>
+            <input id="poModGRNo" type="text" placeholder="5004898202 or -" class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono" />
+          </div>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">5. GR / Trigger Milestone</label>
+          <select id="poModGRSt" class="w-full rounded-lg border border-slate-300 px-3 py-2">
+            <option value="Not Triggered">Not Triggered (0%)</option>
+            <option value="Pre-PAT / QA Data (60%)">Pre-PAT / QA Data (60%)</option>
+            <option value="PAT (90%)">PAT (90%)</option>
+            <option value="FAC - Closed (100%)">FAC - Closed (100%)</option>
+          </select>
+        </div>
+        <div id="poModPreview" class="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-medium flex justify-between">
+          <span>Generatable Now:</span>
+          <span id="poModGenVal" class="font-bold font-mono">PKR 0</span>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" id="cancelPoModal" class="px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-100 font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold shadow">Save & Sync PO</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Row Modal -->
+  <div id="editModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden my-auto">
+      <div class="bg-[#0f172a] text-white px-5 py-3.5 flex items-center justify-between">
+        <span id="editModalTitle" class="font-bold text-sm">Edit Activity Record</span>
+        <button id="closeEditModal" class="text-slate-400 hover:text-white text-lg">&times;</button>
+      </div>
+      <form id="editForm" class="p-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <input type="hidden" id="edId" />
+        <div><label class="block font-semibold text-slate-600 mb-1">Team Lead</label><select id="edTL" required class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Project</label><input id="edProject" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Region</label><input id="edRegion" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Date</label><input id="edDate" type="date" required class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">SOW</label><select id="edSOW" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Link_ID / Site</label><input id="edLinkId" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">PID-A</label><input id="edPID" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">PO No.</label><input id="edPONo" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">UID</label><input id="edUID" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Attendance</label><select id="edAtt" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Work Status</label><select id="edWork" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Activity Status</label><select id="edAct" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">PO Status</label><select id="edPOSt" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">PO Amount (PKR)</label><input id="edPOAmt" type="number" min="0" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">PO Creation Date</label><input id="edPOCreate" type="date" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">GR Number</label><input id="edGRNo" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">GR Status</label><select id="edGRSt" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Joint / Support TL</label><input id="edJointTL" list="tlDatalist" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Delay Reason</label><select id="edDelay" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Blocker Owner</label><select id="edBlocker" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Invoice Status</label><select id="edInvoice" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Planned Date</label><input id="edPlanned" type="date" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Target Date</label><input id="edTarget" type="date" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div class="sm:col-span-3"><label class="block font-semibold text-slate-600 mb-1">Remarks</label><input id="edRemarks" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div class="sm:col-span-3 flex justify-end gap-2 pt-2 border-t border-slate-200">
+          <button type="button" id="cancelEditModal" class="px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-100 font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-[#004b8d] hover:bg-sky-800 text-white font-semibold shadow">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Resource Lifecycle / Leave / Replacement Modal -->
+  <div id="resourceModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden my-auto">
+      <div class="bg-[#0f172a] text-white px-5 py-3.5 flex items-center justify-between">
+        <span id="resModalTitle" class="font-bold text-sm">Edit Resource Lifecycle & Replacement</span>
+        <button id="closeResModal" class="text-slate-400 hover:text-white text-lg">&times;</button>
+      </div>
+      <form id="resourceForm" class="p-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <input type="hidden" id="rmId" />
+        <div><label class="block font-semibold text-slate-600 mb-1">Employee Name *</label><input id="rmName" required class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Team</label><input id="rmTeam" placeholder="Team 1..Team 9" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Designation / Role</label><input id="rmDesig" placeholder="TL/Driver, Rigger, Driver..." class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Project</label><select id="rmProj" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"><option>Jazz</option><option>CMPak</option></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Region</label><select id="rmReg" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"><option>South</option><option>Centre</option><option>Center</option></select></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">IM</label><input id="rmIM" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Resource ID</label><input id="rmResId" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">iSignum</label><input id="rmSignum" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Phone</label><input id="rmPhone" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" /></div>
+        <div class="sm:col-span-2"><label class="block font-semibold text-slate-600 mb-1">Email</label><input id="rmEmail" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div>
+          <label class="block font-semibold text-violet-700 mb-1">Lifecycle Status *</label>
+          <select id="rmStatus" class="w-full rounded-lg border border-violet-300 bg-violet-50/40 px-2.5 py-1.5 font-semibold"></select>
+        </div>
+        <div><label class="block font-semibold text-amber-700 mb-1">Replacement / Covering For</label><input id="rmReplaceFor" placeholder="Name of person covered / reliever" class="w-full rounded-lg border border-amber-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-amber-700 mb-1">Leave Start Date</label><input id="rmLeaveStart" type="date" class="w-full rounded-lg border border-amber-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-amber-700 mb-1">Expected Return Date</label><input id="rmReturnDate" type="date" class="w-full rounded-lg border border-amber-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Joining Date</label><input id="rmJoinDate" type="date" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Left / Notice Date</label><input id="rmLeftDate" type="date" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div><label class="block font-semibold text-slate-600 mb-1">National ID</label><input id="rmNID" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" /></div>
+        <div class="sm:col-span-3"><label class="block font-semibold text-slate-600 mb-1">Lifecycle / Replacement Remarks</label><input id="rmRemarks" placeholder="e.g. On leave Jan 2027 — covered by Reliever / Notice period 7 days" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" /></div>
+        <div class="sm:col-span-3 flex justify-end gap-2 pt-2 border-t border-slate-200">
+          <button type="button" id="cancelResModal" class="px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-100 font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-[#004b8d] hover:bg-sky-800 text-white font-semibold shadow">Save Resource</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 1-Click Leave & Replacement Workflow Modal -->
+  <div id="leaveReplaceModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+      <div class="bg-violet-900 text-white px-5 py-3.5 flex items-center justify-between">
+        <div>
+          <div class="font-bold text-sm">Record Leave / Resource Replacement</div>
+          <div class="text-[11px] text-violet-200">Updates outgoing resource to "On Leave (Replaced)" & assigns Reliever on the same team</div>
+        </div>
+        <button id="closeLeaveModal" class="text-violet-200 hover:text-white text-lg">&times;</button>
+      </div>
+      <form id="leaveReplaceForm" class="p-5 space-y-3 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">Outgoing Resource (Going on Leave / Notice / Leaving) *</label>
+          <select id="lrOutgoing" required class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"></select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Reason / New Status</label>
+            <select id="lrStatus" class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
+              <option value="On Leave (Replaced)">On Leave (Replaced)</option>
+              <option value="On Notice">On Notice</option>
+              <option value="Left Company">Left Company</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Reliever / Replacement Name</label>
+            <input id="lrReliever" placeholder="Type reliever name (optional)" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="block font-semibold text-slate-600 mb-1">Start Date *</label><input id="lrStart" type="date" required class="w-full rounded-lg border border-slate-300 px-3 py-2" /></div>
+          <div><label class="block font-semibold text-slate-600 mb-1">Expected Return Date</label><input id="lrReturn" type="date" class="w-full rounded-lg border border-slate-300 px-3 py-2" /></div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="block font-semibold text-slate-600 mb-1">Reliever Resource ID (if new)</label><input id="lrRelId" placeholder="Optional" class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono" /></div>
+          <div><label class="block font-semibold text-slate-600 mb-1">Reliever Phone (if new)</label><input id="lrRelPhone" placeholder="Optional" class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono" /></div>
+        </div>
+        <div><label class="block font-semibold text-slate-600 mb-1">Remarks / Handover Note</label><input id="lrNotes" placeholder="e.g. Approved leave, tools & vehicle handed over" class="w-full rounded-lg border border-slate-300 px-3 py-2" /></div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
+          <button type="button" id="cancelLeaveModal" class="px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-100 font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-violet-700 hover:bg-violet-800 text-white font-semibold shadow">Apply Leave & Replacement</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <datalist id="tlDatalist"></datalist>
+  <datalist id="sowDatalist"></datalist>
+
+  <script src="seed-data.public.js"></script>
+  <script src="seed-data.js" onerror="/* excluded in public production deploys */"></script>
+  <script src="security-vault.js"></script>
+  <script src="analytics.js"></script>
+  <script src="excel-engine.js"></script>
+  <script src="extra-views.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
