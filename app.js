@@ -23,6 +23,7 @@
     sow: 'ALL',
     activityStatus: 'ALL',
     poStatus: 'ALL',
+    attendance: 'ALL',
     month: 'ALL',
     health: 'ALL',
     multiCol: 'linkId',
@@ -69,6 +70,9 @@
           if (!Array.isArray(parsed.ericssonContacts) || !parsed.ericssonContacts.length) {
             parsed.ericssonContacts = JSON.parse(JSON.stringify(seed.ericssonContacts || []));
           }
+          if (!Array.isArray(parsed.regionalSites)) {
+            parsed.regionalSites = [];
+          }
           return parsed;
         }
       }
@@ -81,7 +85,8 @@
       aspRoster: JSON.parse(JSON.stringify(seed.aspRoster || [])),
       regionalResources: JSON.parse(JSON.stringify(seed.regionalResources || [])),
       upperHierarchy: JSON.parse(JSON.stringify(seed.upperHierarchy || [])),
-      ericssonContacts: JSON.parse(JSON.stringify(seed.ericssonContacts || []))
+      ericssonContacts: JSON.parse(JSON.stringify(seed.ericssonContacts || [])),
+      regionalSites: []
     };
   }
 
@@ -139,6 +144,10 @@
     const sows = getAllSOWs();
     document.getElementById('tlDatalist').innerHTML = tls.map(t => `<option value="${esc(t)}"></option>`).join('');
     document.getElementById('sowDatalist').innerHTML = sows.map(s => `<option value="${esc(s)}"></option>`).join('');
+    const placesEl = document.getElementById('placesDatalist');
+    if (placesEl && window.PortalRegional && Array.isArray(window.PortalRegional.PLACES)) {
+      placesEl.innerHTML = window.PortalRegional.PLACES.map(p => `<option value="${esc(p.name)}"></option>`).join('');
+    }
 
     const fillSel = (id, opts) => {
       document.getElementById(id).innerHTML = opts.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('');
@@ -154,12 +163,14 @@
     fillSel('edBlocker', A.BLOCKER_OWNERS);
     fillSel('edInvoice', A.INVOICE_STATUSES);
     fillSel('rmStatus', A.RESOURCE_STATUSES);
+    fillSel('arTL', tls);
+    fillSel('arDelay', A.DELAY_REASONS);
   }
 
   function updateBadges() {
     const enriched = A.enrichTracker(state.tracker);
     const unique = A.buildUniqueCompletedByTL(enriched, 'ALL');
-    const missing = A.buildMissingTLMatrix(enriched, state.tlDirectory, alertMonth);
+    const missing = A.buildMissingTLMatrix(enriched, state.tlDirectory, alertMonth, state.regionalResources);
 
     document.getElementById('navTrackerCount').textContent = state.tracker.length;
     document.getElementById('navPendingCount').textContent = unique.grand.poPending;
@@ -191,10 +202,11 @@
     tlpo: ['TL PO Performance & Payment Orders', 'Deduplicated unique completed activities per TL — mirrors standalone TL Excel'],
     tlmonthly: ['Single TL Monthly Report', 'SOW Billable vs ATP summary, Chronological Dated Log & Outlook Head Email HTML'],
     sites: ['Site Tracker, Open Sites & Completed Register', 'One deduplicated row per Link_ID — Aging Days Open, Status & Latest Remarks'],
+    regional: ['Regional Factor, GPS Distance & BOQ Applicability', 'Enter Place Name or Lat/Lon to calculate Distances (KM), Zone (A–I), Multiplier (1.0x–1.3x) & Final E2E PO'],
     pivot: ['Pivot, SOW Matrix & Performance Analytics', 'TL x SOW Matrix, Work-Day Efficiency, Delay Reasons, Weekly Trend & Project/Region'],
     popending: ['PO Pending & GR Milestone Queue', 'Action queue for Approval Pending / Not Received POs and GR 60%/90%/100% triggers'],
     health: ['Tracker Health Data Quality Audit', 'Flags missing Delay Reasons, PO Status, 0-Amount Ordered POs & Duplicates with 1-click fix'],
-    alerts: ['Missing TL Alerts Matrix', 'Daily logging compliance tracker across all Active Team Leads'],
+    alerts: ['Attendance, Leave & Missing Days Matrix', 'Track Present, Absent, Idle, Leave, Monthly Off & Missing Activity Days — click any cell or log a date range'],
     resources: ['Resources, Leave, Replacement & Teams', '9-Team Composition, Leave tracking, Relievers / Temp Cover, Notice & Lifecycle Management'],
     roster: ['ASP Master Roster', 'Authoritative Ericsson ASP resource directory & Eritop verification'],
     contacts: ['Upper Hierarchy & Ericsson Contacts', 'Netkom Executive Management (25) & Ericsson Delivery / Sourcing Contacts (32)'],
@@ -224,6 +236,7 @@
     else if (activeTab === 'tlpo') renderTLPO(main);
     else if (activeTab === 'tlmonthly') window.PortalExtraViews.renderTLMonthlyReport(main, viewCtx);
     else if (activeTab === 'sites') window.PortalExtraViews.renderSiteTrackerView(main, viewCtx);
+    else if (activeTab === 'regional') window.PortalExtraViews.renderRegionalFactorView(main, viewCtx);
     else if (activeTab === 'pivot') window.PortalExtraViews.renderPivotView(main, viewCtx);
     else if (activeTab === 'popending') renderPOPending(main);
     else if (activeTab === 'health') window.PortalExtraViews.renderTrackerHealthView(main, viewCtx);
@@ -243,7 +256,7 @@
   function renderDashboard(el) {
     const enriched = A.enrichTracker(state.tracker);
     const unique = A.buildUniqueCompletedByTL(enriched, 'ALL');
-    const missing = A.buildMissingTLMatrix(enriched, state.tlDirectory);
+    const missing = A.buildMissingTLMatrix(enriched, state.tlDirectory, '', state.regionalResources);
     const openSites = new Set(enriched.filter(r => r.siteStatus === 'Open' && A.isValidLinkId(r.linkId)).map(r => r.siteKey)).size;
     const missTLs = missing.matrix.filter(m => m.missingCount > 0);
 
@@ -422,6 +435,15 @@
       if (filters.sow !== 'ALL' && r.sow !== filters.sow) return false;
       if (filters.activityStatus !== 'ALL' && r.activityStatus !== filters.activityStatus) return false;
       if (filters.poStatus !== 'ALL' && r.poStatus !== filters.poStatus) return false;
+      if (filters.attendance !== 'ALL') {
+        const code = A.classifyDayRecord(r);
+        if (filters.attendance === 'Present' && code !== 'P') return false;
+        if (filters.attendance === 'Idle' && code !== 'I') return false;
+        if (filters.attendance === 'Leave' && code !== 'L') return false;
+        if (filters.attendance === 'Monthly Off' && code !== 'MO') return false;
+        if (filters.attendance === 'Weekly/Sun Off' && code !== 'WO') return false;
+        if (filters.attendance === 'Absent' && code !== 'A') return false;
+      }
       if (filters.month !== 'ALL' && r.month !== filters.month) return false;
       if (filters.health === 'FIX' && r.rowHealth === 'OK') return false;
       if (filters.health === 'OK' && r.rowHealth !== 'OK') return false;
@@ -466,6 +488,9 @@
 
     const totalPO = filtered.reduce((s, r) => s + (r.poAmount || 0), 0);
     const totalGen = filtered.reduce((s, r) => s + (r.grTriggeredPkr || 0), 0);
+    const attCounts = { P: 0, I: 0, L: 0, MO: 0, WO: 0, A: 0 };
+    filtered.forEach(r => { const c = A.classifyDayRecord(r); attCounts[c] = (attCounts[c] || 0) + 1; });
+    const missSnap = A.buildMissingTLMatrix(state.tracker, state.tlDirectory, alertMonth, state.regionalResources);
 
     el.innerHTML = `
       <!-- Filter Bar -->
@@ -475,6 +500,10 @@
             <input id="trSearch" type="text" value="${esc(filters.search)}" placeholder="Instant search Link_ID, NEID, PO, PID, TL, Remarks..." class="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 text-xs focus:ring-2 focus:ring-sky-500 outline-none" />
             <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-2.5"></i>
           </div>
+          <button id="trOpenAttRange" class="px-3 py-2 rounded-lg bg-violet-700 hover:bg-violet-800 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+            <i data-lucide="calendar-range" class="w-3.5 h-3.5"></i>
+            <span>+ Leave / Attendance Range</span>
+          </button>
           <button id="trOpenMulti" class="px-3 py-2 rounded-lg bg-[#004b8d] hover:bg-sky-800 text-white text-xs font-semibold flex items-center gap-1.5">
             <i data-lucide="filter" class="w-3.5 h-3.5"></i>
             <span>Multi-ID Filter ${filters.multiTerms.length ? `(${filters.multiTerms.length})` : ''}</span>
@@ -482,19 +511,34 @@
           <button id="trResetFilters" class="px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold">Reset All</button>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-xs">
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2 text-xs">
           ${filterSelect('fTL', 'All TLs', tls, filters.tl)}
           ${filterSelect('fProj', 'All Projects', projects, filters.project)}
           ${filterSelect('fReg', 'All Regions', regions, filters.region)}
           ${filterSelect('fSOW', 'All SOWs', sows, filters.sow)}
           ${filterSelect('fAct', 'All Act Status', actSts, filters.activityStatus)}
           ${filterSelect('fPO', 'All PO Status', poSts, filters.poStatus)}
+          <select id="fAtt" class="rounded-lg border border-violet-300 bg-violet-50/40 px-2 py-1.5 font-semibold text-violet-900">
+            <option value="ALL" ${filters.attendance === 'ALL' ? 'selected' : ''}>All Attendance</option>
+            ${['Present', 'Absent', 'Idle', 'Leave', 'Monthly Off', 'Weekly/Sun Off'].map(v => `<option value="${v}" ${filters.attendance === v ? 'selected' : ''}>${v}</option>`).join('')}
+          </select>
           ${filterSelect('fMonth', 'All Months', months, filters.month)}
           <select id="fHealth" class="rounded-lg border border-slate-300 px-2 py-1.5 bg-white">
             <option value="ALL" ${filters.health === 'ALL' ? 'selected' : ''}>All Health</option>
             <option value="OK" ${filters.health === 'OK' ? 'selected' : ''}>OK Only</option>
             <option value="FIX" ${filters.health === 'FIX' ? 'selected' : ''}>Needs Fix</option>
           </select>
+        </div>
+
+        <!-- Live Attendance & Missing Days Pill Strip -->
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px] pt-1">
+          <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">Present: ${attCounts.P}</span>
+          <span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 font-bold">Idle: ${attCounts.I}</span>
+          <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">Leave: ${attCounts.L}</span>
+          <span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 font-bold">Monthly Off: ${attCounts.MO}</span>
+          <span class="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold">Wk/Sun Off: ${attCounts.WO}</span>
+          <span class="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold">Absent: ${attCounts.A}</span>
+          <button id="trJumpMissing" class="px-2 py-0.5 rounded-full bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold cursor-pointer">Missing Days (${esc(missSnap.yearMonth)}): ${missSnap.totals.missing} &rarr;</button>
         </div>
 
         ${filters.multiTerms.length ? `
@@ -586,9 +630,11 @@
       ns.focus();
       ns.setSelectionRange(ns.value.length, ns.value.length);
     };
+    document.getElementById('trOpenAttRange').onclick = () => openAttRangeModal(filters.tl !== 'ALL' ? filters.tl : '', '', 'Leave');
+    document.getElementById('trJumpMissing').onclick = () => switchTab('alerts');
     document.getElementById('trOpenMulti').onclick = openMultiFilter;
     document.getElementById('trResetFilters').onclick = () => {
-      filters = { search: '', tl: 'ALL', project: 'ALL', region: 'ALL', sow: 'ALL', activityStatus: 'ALL', poStatus: 'ALL', month: 'ALL', health: 'ALL', multiCol: 'linkId', multiTerms: [] };
+      filters = { search: '', tl: 'ALL', project: 'ALL', region: 'ALL', sow: 'ALL', activityStatus: 'ALL', poStatus: 'ALL', attendance: 'ALL', month: 'ALL', health: 'ALL', multiCol: 'linkId', multiTerms: [] };
       renderTracker(el);
     };
     const clearBanner = document.getElementById('clearMultiBanner');
@@ -603,6 +649,7 @@
     bindSel('fSOW', 'sow');
     bindSel('fAct', 'activityStatus');
     bindSel('fPO', 'poStatus');
+    bindSel('fAtt', 'attendance');
     bindSel('fMonth', 'month');
     bindSel('fHealth', 'health');
 
@@ -1429,36 +1476,80 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. MISSING TL ALERTS MATRIX
+  // 6. ATTENDANCE, LEAVE, IDLE, MONTHLY OFF & MISSING DAYS MATRIX
   // --------------------------------------------------------------------------
   function renderAlerts(el) {
-    const months = Array.from(new Set(state.tracker.map(r => (r.date || '').slice(0, 7)).filter(Boolean))).sort().reverse();
+    const todayYm = new Date().toISOString().slice(0, 7);
+    const monthsSet = new Set(state.tracker.map(r => (r.date || '').slice(0, 7)).filter(Boolean));
+    monthsSet.add(todayYm);
+    const months = Array.from(monthsSet).sort().reverse();
     if (!alertMonth && months.length) alertMonth = months[0];
-    const data = A.buildMissingTLMatrix(state.tracker, state.tlDirectory, alertMonth);
+    const data = A.buildMissingTLMatrix(state.tracker, state.tlDirectory, alertMonth, state.regionalResources);
+
+    const cellStyle = (d) => {
+      if (d === 'P') return 'bg-emerald-100 text-emerald-800 font-bold';
+      if (d === 'I') return 'bg-sky-100 text-sky-800 font-bold';
+      if (d === 'L') return 'bg-amber-100 text-amber-900 font-bold';
+      if (d === 'MO') return 'bg-violet-100 text-violet-900 font-bold';
+      if (d === 'WO') return 'bg-slate-200 text-slate-700 font-semibold';
+      if (d === 'A') return 'bg-orange-100 text-orange-800 font-bold';
+      if (d === 'LEFT') return 'bg-slate-100 text-slate-500 font-semibold';
+      if (d === 'MISS') return 'bg-rose-100 text-rose-700 font-bold';
+      return 'text-slate-300';
+    };
 
     el.innerHTML = `
+      <!-- Monthly Attendance Summary KPIs -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
+        <div class="bg-white rounded-xl border border-emerald-200 p-3"><div class="text-emerald-700 font-semibold">PRESENT (WD)</div><div class="text-xl font-extrabold font-mono text-emerald-700">${data.totals.present}</div></div>
+        <div class="bg-white rounded-xl border border-sky-200 p-3"><div class="text-sky-700 font-semibold">IDLE</div><div class="text-xl font-extrabold font-mono text-sky-700">${data.totals.idle}</div></div>
+        <div class="bg-white rounded-xl border border-amber-200 p-3"><div class="text-amber-700 font-semibold">LEAVES</div><div class="text-xl font-extrabold font-mono text-amber-700">${data.totals.leave}</div></div>
+        <div class="bg-white rounded-xl border border-violet-200 p-3"><div class="text-violet-700 font-semibold">MONTHLY OFF</div><div class="text-xl font-extrabold font-mono text-violet-700">${data.totals.monthlyOff}</div></div>
+        <div class="bg-white rounded-xl border border-slate-200 p-3"><div class="text-slate-600 font-semibold">WK / SUN OFF</div><div class="text-xl font-extrabold font-mono text-slate-700">${data.totals.weeklyOff}</div></div>
+        <div class="bg-white rounded-xl border border-orange-200 p-3"><div class="text-orange-700 font-semibold">ABSENT</div><div class="text-xl font-extrabold font-mono text-orange-700">${data.totals.absent}</div></div>
+        <div class="bg-white rounded-xl border border-rose-200 p-3"><div class="text-rose-700 font-semibold">MISSING DAYS</div><div class="text-xl font-extrabold font-mono text-rose-700">${data.totals.missing}</div></div>
+      </div>
+
       <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-2 text-xs">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
           <span class="font-semibold text-slate-600">Select Month:</span>
           <select id="alertMonthSel" class="rounded-lg border border-slate-300 px-3 py-1.5 bg-white font-mono">
             ${months.map(m => `<option value="${esc(m)}" ${m === data.yearMonth ? 'selected' : ''}>${esc(m)}</option>`).join('')}
           </select>
-          <span class="text-slate-500 ml-2">Checked through Day <strong>${data.maxDay}</strong></span>
+          <span class="text-slate-500 ml-1">Checked through Day <strong>${data.maxDay}</strong> • <em>Click any day cell to log/update</em></span>
         </div>
-        <button id="copyAlertReminder" class="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow">
-          <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copy Missing TL Reminder Text
-        </button>
+        <div class="flex flex-wrap gap-2">
+          <button id="alertOpenRangeBtn" class="px-3.5 py-2 rounded-lg bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold flex items-center gap-1.5 shadow">
+            <i data-lucide="calendar-range" class="w-3.5 h-3.5"></i> + Log Leave / Attendance Range
+          </button>
+          <button id="copyAlertReminder" class="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copy Attendance &amp; Missing Report
+          </button>
+        </div>
       </div>
 
       <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div class="px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap gap-2 text-[11px]">
+          <span class="font-semibold text-slate-600">Legend:</span>
+          <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">P = Present</span>
+          <span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-bold">I = Idle</span>
+          <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">L = Leave</span>
+          <span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 font-bold">MO = Monthly Off</span>
+          <span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">WO = Weekly/Sun Off</span>
+          <span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-bold">A = Absent</span>
+          <span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold">MISS = Missing Activity</span>
+        </div>
         <div class="overflow-x-auto">
           <table class="w-full text-[11px] text-center border-collapse">
             <thead class="bg-[#004b8d] text-white">
               <tr>
                 <th class="px-3 py-2 text-left sticky left-0 bg-[#004b8d] z-10">Team Lead</th>
-                <th class="px-2 py-2">Status</th>
-                <th class="px-2 py-2">Logged</th>
-                <th class="px-2 py-2">Miss</th>
+                <th class="px-2 py-2">P</th>
+                <th class="px-2 py-2">I</th>
+                <th class="px-2 py-2">L</th>
+                <th class="px-2 py-2">MO</th>
+                <th class="px-2 py-2">A</th>
+                <th class="px-2 py-2 bg-rose-900">Miss</th>
                 ${Array.from({ length: 31 }, (_, i) => `<th class="px-1.5 py-2 font-mono">${i + 1}</th>`).join('')}
                 <th class="px-3 py-2">Compliance</th>
               </tr>
@@ -1467,14 +1558,16 @@
               ${data.matrix.map(m => `
                 <tr class="hover:bg-slate-50">
                   <td class="px-3 py-2 text-left font-bold text-slate-900 sticky left-0 bg-white border-r border-slate-200 whitespace-nowrap">${esc(m.tl)}</td>
-                  <td class="px-2 py-2">${esc(m.status)}</td>
-                  <td class="px-2 py-2 font-mono font-semibold text-emerald-700">${m.loggedDays}</td>
-                  <td class="px-2 py-2 font-mono font-bold ${m.missingCount > 0 ? 'text-rose-600' : 'text-slate-400'}">${m.missingCount}</td>
-                  ${m.days.map(d => {
-                    const cls = d === '✓' ? 'bg-emerald-100 text-emerald-800 font-bold'
-                      : d === 'MISS' ? 'bg-rose-100 text-rose-700 font-bold'
-                      : 'text-slate-300';
-                    return `<td class="px-1 py-1.5 border border-slate-100 ${cls}">${d}</td>`;
+                  <td class="px-1.5 py-2 font-mono font-bold text-emerald-700">${m.presentDays}</td>
+                  <td class="px-1.5 py-2 font-mono font-semibold text-sky-700">${m.idleDays}</td>
+                  <td class="px-1.5 py-2 font-mono font-semibold text-amber-800">${m.leaveDays}</td>
+                  <td class="px-1.5 py-2 font-mono font-semibold text-violet-800">${m.monthlyOffDays + m.weeklyOffDays}</td>
+                  <td class="px-1.5 py-2 font-mono font-semibold text-orange-700">${m.absentDays}</td>
+                  <td class="px-1.5 py-2 font-mono font-extrabold ${m.missingCount > 0 ? 'text-rose-600 bg-rose-50' : 'text-slate-400'}">${m.missingCount}</td>
+                  ${m.days.map((d, idx) => {
+                    const dayIso = `${data.yearMonth}-${String(idx + 1).padStart(2, '0')}`;
+                    const clickable = idx + 1 <= data.daysInMonth;
+                    return `<td ${clickable ? `data-cell-tl="${esc(m.tl)}" data-cell-date="${dayIso}" title="Click to log Leave/Attendance for ${esc(m.tl)} on ${dayIso}"` : ''} class="px-1 py-1.5 border border-slate-100 ${clickable ? 'cursor-pointer hover:ring-2 hover:ring-[#004b8d]' : ''} ${cellStyle(d)}">${d}</td>`;
                   }).join('')}
                   <td class="px-3 py-2 whitespace-nowrap font-bold ${m.missingCount > 0 ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}">${esc(m.compliance)}</td>
                 </tr>
@@ -1486,13 +1579,17 @@
     `;
 
     document.getElementById('alertMonthSel').onchange = (e) => { alertMonth = e.target.value; renderAlerts(el); };
+    document.getElementById('alertOpenRangeBtn').onclick = () => openAttRangeModal('', `${data.yearMonth}-01`, 'Leave');
+    el.querySelectorAll('[data-cell-tl]').forEach(td => {
+      td.onclick = () => openAttRangeModal(td.dataset.cellTl, td.dataset.cellDate, 'Leave');
+    });
     document.getElementById('copyAlertReminder').onclick = () => {
-      const miss = data.matrix.filter(m => m.missingCount > 0);
-      const txt = miss.length === 0
-        ? `All Active TLs are 100% compliant for ${data.yearMonth} (up to Day ${data.maxDay}).`
-        : `MISSING DAILY ACTIVITY ALERT (${data.yearMonth}):\n` +
-          miss.map(m => `• ${m.tl} (${m.missingCount} day(s) missing): Day ${m.missingDays.join(', ')}`).join('\n');
-      navigator.clipboard?.writeText(txt).then(() => toast('Reminder copied to Clipboard!', 'success'));
+      const header = `ATTENDANCE, LEAVE & MISSING DAYS REPORT (${data.yearMonth}, up to Day ${data.maxDay}):\n`;
+      const lines = data.matrix.map(m =>
+        `• ${m.tl}: Present=${m.presentDays}, Idle=${m.idleDays}, Leave=${m.leaveDays}, M.Off=${m.monthlyOffDays + m.weeklyOffDays}, Absent=${m.absentDays}, Missing=${m.missingCount}` +
+        (m.missingDays.length ? ` (Missing Days: ${m.missingDays.join(', ')})` : '')
+      ).join('\n');
+      navigator.clipboard?.writeText(header + lines).then(() => toast('Attendance & Missing Days report copied to Clipboard!', 'success'));
     };
   }
 
@@ -2108,7 +2205,7 @@
           toast('Pulling encrypted cloud data...', 'info');
           const cloud = await S.pullCloudState();
           if (cloud.tracker && cloud.tracker.length) state.tracker = cloud.tracker;
-          ['tlDirectory', 'regionalResources', 'aspRoster', 'upperHierarchy', 'ericssonContacts'].forEach(k => {
+          ['tlDirectory', 'regionalResources', 'aspRoster', 'upperHierarchy', 'ericssonContacts', 'regionalSites'].forEach(k => {
             if (cloud[k]) state[k] = cloud[k];
           });
           saveState();
@@ -2157,7 +2254,8 @@
         state.aspRoster,
         state.regionalResources,
         state.upperHierarchy,
-        state.ericssonContacts
+        state.ericssonContacts,
+        state.regionalSites
       );
       toast('Downloaded: Ericsson Operations Executive Portal Activities.xlsx', 'success');
     } catch (e) {
@@ -2299,6 +2397,59 @@
     document.getElementById('rmNID').value = res ? (res.nationalId || '') : '';
     document.getElementById('rmRemarks').value = res ? (res.lifecycleRemarks || '') : '';
     document.getElementById('resourceModal').classList.remove('hidden');
+  }
+
+  function openAttRangeModal(prefillTL, prefillDate, prefillType) {
+    const today = prefillDate || new Date().toISOString().slice(0, 10);
+    const tlSel = document.getElementById('arTL');
+    if (prefillTL && Array.from(tlSel.options).some(o => o.value === prefillTL)) {
+      tlSel.value = prefillTL;
+    }
+    document.getElementById('arType').value = prefillType || 'Leave';
+    document.getElementById('arFrom').value = today;
+    document.getElementById('arTo').value = today;
+    document.getElementById('arDelay').value = 'N/A';
+    document.getElementById('arRemarks').value = '';
+    document.getElementById('arLinkId').value = '';
+    updateAttRangeBanner();
+    document.getElementById('attendanceRangeModal').classList.remove('hidden');
+  }
+
+  function updateAttRangeBanner() {
+    const f = document.getElementById('arFrom').value;
+    const t = document.getElementById('arTo').value || f;
+    const typ = document.getElementById('arType').value;
+    const dates = A.expandDateRange(f, t);
+    const banner = document.getElementById('arDayCountBanner');
+    const isJoin = typ === 'Join Back';
+    const isPerm = typ === 'Permanent Replacement';
+
+    document.getElementById('arToWrap').classList.toggle('hidden', isJoin || isPerm);
+    document.getElementById('arTo').required = !(isJoin || isPerm);
+    document.getElementById('arReplaceExtras').classList.toggle('hidden', !isPerm);
+    document.getElementById('arPermRepName').required = isPerm;
+    document.getElementById('arPresentExtras').classList.toggle('hidden', typ !== 'Present');
+    document.getElementById('arSyncResWrap').classList.toggle('hidden', typ !== 'Leave');
+
+    if (isJoin) {
+      document.getElementById('arFromLabel').textContent = 'Join Back / Active From Date *';
+      banner.textContent = `Marks employee Active from ${A.formatDisplayDate(f)} — days before ${A.formatDisplayDate(f)} will NOT count as Missing.`;
+    } else if (isPerm) {
+      document.getElementById('arFromLabel').textContent = 'Last Working / Left Date *';
+      if (!document.getElementById('arPermRepStart').value && f) {
+        const nextD = new Date(f + 'T00:00:00');
+        nextD.setDate(nextD.getDate() + 1);
+        document.getElementById('arPermRepStart').value = nextD.toISOString().slice(0, 10);
+      }
+      banner.textContent = `Marks outgoing as Left Company (${A.formatDisplayDate(f)}) & activates Permanent Replacement on the same team.`;
+    } else {
+      document.getElementById('arFromLabel').textContent = 'From Date (Start — Included) *';
+      if (dates.length > 0) {
+        banner.textContent = `${dates.length} day(s) selected: ${A.formatDisplayDate(dates[0])} -> ${A.formatDisplayDate(dates[dates.length - 1])} (both ends included)`;
+      } else {
+        banner.textContent = 'Select valid From & To dates';
+      }
+    }
   }
 
   function openLeaveReplaceModal() {
@@ -2450,7 +2601,9 @@
     const outId = Number(document.getElementById('lrOutgoing').value);
     const outRes = state.regionalResources.find(x => x.id === outId);
     if (!outRes) return;
-    const newStatus = document.getElementById('lrStatus').value;
+    const rawStatus = document.getElementById('lrStatus').value;
+    const isPermReplace = rawStatus === 'Left & Permanently Replaced';
+    const newStatus = isPermReplace ? 'Left Company' : rawStatus;
     const relName = document.getElementById('lrReliever').value.trim();
     const start = document.getElementById('lrStart').value;
     const ret = document.getElementById('lrReturn').value;
@@ -2458,21 +2611,28 @@
 
     outRes.status = newStatus;
     outRes.effectiveStatus = newStatus;
-    outRes.leaveStart = start;
-    outRes.expectedReturn = ret;
-    if (newStatus === 'Left Company') outRes.leftDate = start;
-    if (relName) outRes.replacementFor = `Replaced by ${relName}`;
+    if (newStatus === 'Left Company') {
+      outRes.leftDate = start;
+      outRes.leaveStart = '';
+      outRes.expectedReturn = '';
+    } else {
+      outRes.leaveStart = start;
+      outRes.expectedReturn = ret;
+    }
+    if (relName) outRes.replacementFor = isPermReplace ? `Permanently Replaced by ${relName}` : `Replaced by ${relName}`;
     if (notes) outRes.lifecycleRemarks = notes;
 
     if (relName) {
+      const repStatus = isPermReplace ? 'Active' : 'Reliever / Temp Cover';
+      const repJoin = isPermReplace ? (ret || start) : start;
       const existingRel = state.regionalResources.find(x => x.name.toLowerCase() === relName.toLowerCase());
       if (existingRel) {
-        existingRel.status = 'Reliever / Temp Cover';
-        existingRel.effectiveStatus = 'Reliever / Temp Cover';
-        existingRel.replacementFor = `Covering for ${outRes.name}`;
+        existingRel.status = repStatus;
+        existingRel.effectiveStatus = repStatus;
+        existingRel.replacementFor = isPermReplace ? `Permanent Replacement for ${outRes.name}` : `Covering for ${outRes.name}`;
         existingRel.team = outRes.team;
-        existingRel.leaveStart = start;
-        existingRel.expectedReturn = ret;
+        if (isPermReplace) { existingRel.joiningDate = repJoin; existingRel.leftDate = ''; }
+        else { existingRel.leaveStart = start; existingRel.expectedReturn = ret; }
       } else {
         const nextId = state.regionalResources.reduce((m, x) => Math.max(m, x.id || 0), 0) + 1;
         state.regionalResources.push({
@@ -2482,20 +2642,20 @@
           project: outRes.project,
           team: outRes.team,
           designation: outRes.designation,
-          resourceId: document.getElementById('lrRelId').value.trim() || 'Reliever',
+          resourceId: document.getElementById('lrRelId').value.trim() || (isPermReplace ? '' : 'Reliever'),
           phone: document.getElementById('lrRelPhone').value.trim(),
           email: '',
           im: outRes.im,
           iSignum: '',
           nationalId: '',
-          status: 'Reliever / Temp Cover',
-          effectiveStatus: 'Reliever / Temp Cover',
-          replacementFor: `Covering for ${outRes.name}`,
-          leaveStart: start,
-          expectedReturn: ret,
-          joiningDate: start,
+          status: repStatus,
+          effectiveStatus: repStatus,
+          replacementFor: isPermReplace ? `Permanent Replacement for ${outRes.name}` : `Covering for ${outRes.name}`,
+          leaveStart: isPermReplace ? '' : start,
+          expectedReturn: isPermReplace ? '' : ret,
+          joiningDate: repJoin,
           leftDate: '',
-          lifecycleRemarks: notes || `Temp cover for ${outRes.name}`
+          lifecycleRemarks: notes || (isPermReplace ? `Permanent replacement for ${outRes.name}` : `Temp cover for ${outRes.name}`)
         });
       }
     }
@@ -2503,6 +2663,199 @@
     saveState();
     document.getElementById('leaveReplaceModal').classList.add('hidden');
     toast(`Recorded ${newStatus} for ${outRes.name}${relName ? ` (Reliever: ${relName})` : ''}!`, 'success');
+    render();
+  };
+
+  // Date-Range Attendance / Leave Modal handlers
+  document.getElementById('arFrom').onchange = updateAttRangeBanner;
+  document.getElementById('arTo').onchange = updateAttRangeBanner;
+  document.getElementById('arType').onchange = updateAttRangeBanner;
+  document.getElementById('closeAttRangeModal').onclick = () => document.getElementById('attendanceRangeModal').classList.add('hidden');
+  document.getElementById('cancelAttRangeModal').onclick = () => document.getElementById('attendanceRangeModal').classList.add('hidden');
+  document.getElementById('attendanceRangeForm').onsubmit = (e) => {
+    e.preventDefault();
+    const tl = document.getElementById('arTL').value.trim();
+    const typ = document.getElementById('arType').value;
+    const fromIso = document.getElementById('arFrom').value;
+    const toIso = document.getElementById('arTo').value || fromIso;
+    const remarks = document.getElementById('arRemarks').value.trim();
+
+    // Option 8: Join Back / Active From Date
+    if (typ === 'Join Back') {
+      if (!tl || !fromIso) return toast('Select TL and Active From Date.', 'warn');
+      let dirEntry = (state.tlDirectory || []).find(t => t.name.toLowerCase() === tl.toLowerCase());
+      if (!dirEntry) {
+        dirEntry = { name: tl, status: 'Active' };
+        state.tlDirectory.push(dirEntry);
+      }
+      dirEntry.status = 'Active';
+      dirEntry.activeFrom = fromIso;
+      dirEntry.leftDate = '';
+
+      const res = (state.regionalResources || []).find(r => r.name && r.name.toLowerCase() === tl.toLowerCase());
+      if (res) {
+        res.status = 'Active';
+        res.effectiveStatus = 'Active';
+        res.joiningDate = fromIso;
+        res.leftDate = '';
+        res.leaveStart = '';
+        res.expectedReturn = '';
+        res.lifecycleRemarks = remarks || `Joined / Became Active on ${A.formatDisplayDate(fromIso)}`;
+      }
+      saveState();
+      populateDatalists();
+      document.getElementById('attendanceRangeModal').classList.add('hidden');
+      toast(`${tl} marked Active from ${A.formatDisplayDate(fromIso)} (prior days excluded from Missing)!`, 'success');
+      render();
+      return;
+    }
+
+    // Option 9: Left & Permanently Replaced
+    if (typ === 'Permanent Replacement') {
+      const repName = document.getElementById('arPermRepName').value.trim();
+      const repStart = document.getElementById('arPermRepStart').value || fromIso;
+      if (!tl || !fromIso || !repName) return toast('Enter Outgoing TL, Left Date, and Permanent Replacement Name.', 'warn');
+
+      // Mark outgoing as Left Company
+      let outDir = (state.tlDirectory || []).find(t => t.name.toLowerCase() === tl.toLowerCase());
+      if (!outDir) {
+        outDir = { name: tl, status: 'Left Company' };
+        state.tlDirectory.push(outDir);
+      }
+      outDir.status = 'Left Company';
+      outDir.leftDate = fromIso;
+      outDir.replacedBy = repName;
+
+      let newDir = (state.tlDirectory || []).find(t => t.name.toLowerCase() === repName.toLowerCase());
+      if (!newDir) {
+        newDir = { name: repName, status: 'Active' };
+        state.tlDirectory.push(newDir);
+      }
+      newDir.status = 'Active';
+      newDir.activeFrom = repStart;
+      newDir.leftDate = '';
+
+      // Update Regional Resources
+      const outRes = (state.regionalResources || []).find(r => r.name && r.name.toLowerCase() === tl.toLowerCase());
+      if (outRes) {
+        outRes.status = 'Left Company';
+        outRes.effectiveStatus = 'Left Company';
+        outRes.leftDate = fromIso;
+        outRes.replacementFor = `Permanently Replaced by ${repName}`;
+        outRes.lifecycleRemarks = remarks || `Left on ${A.formatDisplayDate(fromIso)} — Permanently replaced by ${repName}`;
+      }
+      const exRep = (state.regionalResources || []).find(r => r.name && r.name.toLowerCase() === repName.toLowerCase());
+      if (exRep) {
+        exRep.status = 'Active';
+        exRep.effectiveStatus = 'Active';
+        exRep.joiningDate = repStart;
+        exRep.leftDate = '';
+        if (outRes) { exRep.team = outRes.team; exRep.project = outRes.project; exRep.region = outRes.region; exRep.im = outRes.im; }
+        exRep.replacementFor = `Permanent Replacement for ${tl}`;
+        exRep.lifecycleRemarks = remarks || `Permanently replaced ${tl} effective ${A.formatDisplayDate(repStart)}`;
+      } else {
+        const nextResId = (state.regionalResources || []).reduce((m, x) => Math.max(m, x.id || 0), 0) + 1;
+        const def = A.TL_DEFAULTS[tl] || { project: 'Jazz', region: 'South' };
+        state.regionalResources.push({
+          id: nextResId, name: repName,
+          region: outRes ? outRes.region : def.region,
+          project: outRes ? outRes.project : def.project,
+          team: outRes ? outRes.team : 'Team',
+          designation: outRes ? outRes.designation : 'TL',
+          resourceId: '', phone: '', email: '', im: outRes ? outRes.im : '', iSignum: '', nationalId: '',
+          status: 'Active', effectiveStatus: 'Active',
+          joiningDate: repStart, leftDate: '', leaveStart: '', expectedReturn: '',
+          replacementFor: `Permanent Replacement for ${tl}`,
+          lifecycleRemarks: remarks || `Permanently replaced ${tl} effective ${A.formatDisplayDate(repStart)}`
+        });
+      }
+
+      saveState();
+      populateDatalists();
+      document.getElementById('attendanceRangeModal').classList.add('hidden');
+      toast(`${tl} marked Left (${A.formatDisplayDate(fromIso)}) & permanently replaced by ${repName} from ${A.formatDisplayDate(repStart)}!`, 'success');
+      render();
+      return;
+    }
+
+    const dates = A.expandDateRange(fromIso, toIso);
+    if (!tl || !dates.length) return toast('Select TL and valid date range.', 'warn');
+
+    const skipExisting = document.getElementById('arSkipExisting').checked;
+    const delayReason = document.getElementById('arDelay').value || 'N/A';
+    const def = A.TL_DEFAULTS[tl] || { project: 'Jazz', region: 'South' };
+
+    const existingDates = new Set(
+      state.tracker.filter(r => r.tl && r.tl.toLowerCase() === tl.toLowerCase()).map(r => r.date)
+    );
+
+    let nextId = state.tracker.reduce((m, r) => Math.max(m, r.id || 0), 0) + 1;
+    let added = 0, skipped = 0;
+
+    dates.forEach(dt => {
+      if (skipExisting && existingDates.has(dt)) {
+        skipped++;
+        return;
+      }
+      let att = 'Present', ws = 'WD', act = 'Nil', link = typ, sow = 'Nil';
+      if (typ === 'Leave') { att = 'Leave'; ws = 'Nil'; act = 'Nil'; link = 'Leave'; }
+      else if (typ === 'Monthly Off') { att = 'Monthly Off'; ws = 'Nil'; act = 'Nil'; link = 'Monthly Off'; }
+      else if (typ === 'Weekly Off') { att = 'Weekly Off'; ws = 'Nil'; act = 'Nil'; link = 'Weekly Off'; }
+      else if (typ === 'Sunday Off') { att = 'Sunday Off'; ws = 'Nil'; act = 'Nil'; link = 'Sunday Off'; }
+      else if (typ === 'Absent') { att = 'Absent'; ws = 'WND'; act = 'Nil'; link = 'Absent'; }
+      else if (typ === 'Idle') { att = 'Present'; ws = 'Idle'; act = 'Nil'; link = 'Idle'; }
+      else if (typ === 'Present') {
+        att = 'Present'; ws = 'WD'; act = 'Completed';
+        link = document.getElementById('arLinkId').value.trim() || 'Present (WD)';
+        sow = document.getElementById('arSOW').value.trim() || 'New Link';
+      }
+
+      state.tracker.push({
+        id: nextId++,
+        tl,
+        project: def.project,
+        region: def.region,
+        sow,
+        date: dt,
+        linkId: link,
+        neid: A.deriveNEID(link),
+        pidA: 'N/A',
+        poNo: 'Nil',
+        uid: 'N/A',
+        attendance: att,
+        workStatus: ws,
+        activityStatus: act,
+        remarks: remarks || `${typ} (${A.formatDisplayDate(dates[0])} to ${A.formatDisplayDate(dates[dates.length - 1])})`,
+        delayReason,
+        poStatus: 'N/A',
+        grNumber: '-',
+        grStatus: 'Not Triggered',
+        poAmount: 0,
+        blockerOwner: 'N/A',
+        plannedDate: '',
+        targetDate: '',
+        jointTL: '',
+        invoiceStatus: 'N/A',
+        poCreationDate: ''
+      });
+      added++;
+    });
+
+    // Optional sync to Regional Resources Leave tracker
+    if (typ === 'Leave' && document.getElementById('arSyncResource').checked) {
+      const res = (state.regionalResources || []).find(r => r.name && r.name.toLowerCase() === tl.toLowerCase());
+      if (res) {
+        res.status = 'On Leave (Replaced)';
+        res.effectiveStatus = 'On Leave (Replaced)';
+        res.leaveStart = dates[0];
+        res.expectedReturn = dates[dates.length - 1];
+        if (remarks) res.lifecycleRemarks = remarks;
+      }
+    }
+
+    saveState();
+    document.getElementById('attendanceRangeModal').classList.add('hidden');
+    toast(`Logged ${added} ${typ} day(s) for ${tl}${skipped ? ` (${skipped} already logged, skipped)` : ''}!`, 'success');
     render();
   };
 
@@ -2518,6 +2871,7 @@
       document.getElementById('editModal').classList.add('hidden');
       document.getElementById('resourceModal').classList.add('hidden');
       document.getElementById('leaveReplaceModal').classList.add('hidden');
+      document.getElementById('attendanceRangeModal').classList.add('hidden');
     }
   });
 

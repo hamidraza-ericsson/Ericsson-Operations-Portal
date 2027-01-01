@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="no-referrer" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://nominatim.openstreetmap.org https://router.project-osrm.org; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <title>Ericsson Operations Executive Portal — Web Edition</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23002561'/%3E%3Cstop offset='100%25' stop-color='%230066b3'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Cg transform='rotate(-17 32 32)' fill='%23ffffff'%3E%3Crect x='13' y='15' width='38' height='7.6' rx='3.8'/%3E%3Crect x='13' y='28.2' width='38' height='7.6' rx='3.8'/%3E%3Crect x='13' y='41.4' width='38' height='7.6' rx='3.8'/%3E%3C/g%3E%3C/svg%3E" />
   <script src="https://cdn.tailwindcss.com"></script>
@@ -111,6 +111,10 @@
         <i data-lucide="radio-tower" class="w-4 h-4 text-emerald-300"></i>
         <span>Site Tracker & Open</span>
       </button>
+      <button data-tab="regional" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
+        <i data-lucide="map-pin" class="w-4 h-4 text-amber-300"></i>
+        <span>Regional Factor & Distance</span>
+      </button>
       <button data-tab="pivot" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
         <i data-lucide="grid-3x3" class="w-4 h-4 text-purple-300"></i>
         <span>Pivot & SOW Matrix</span>
@@ -127,7 +131,7 @@
       </button>
       <button data-tab="alerts" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
         <i data-lucide="calendar-check-2" class="w-4 h-4 text-rose-400"></i>
-        <span>Missing TL Alerts</span>
+        <span>Attendance, Leave & Missing</span>
         <span id="navAlertBadge" class="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 font-mono">0</span>
       </button>
       <button data-tab="resources" class="sidebar-item flex items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-800/70 transition">
@@ -407,9 +411,10 @@
           <div>
             <label class="block font-semibold text-slate-600 mb-1">Reason / New Status</label>
             <select id="lrStatus" class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
-              <option value="On Leave (Replaced)">On Leave (Replaced)</option>
+              <option value="On Leave (Replaced)">On Leave (Temp Reliever)</option>
+              <option value="Left & Permanently Replaced">Left &amp; Permanently Replaced</option>
               <option value="On Notice">On Notice</option>
-              <option value="Left Company">Left Company</option>
+              <option value="Left Company">Left Company (No Replacement)</option>
             </select>
           </div>
           <div>
@@ -434,13 +439,116 @@
     </div>
   </div>
 
+  <!-- Date-Range Leave / Attendance / Off / Idle Logger Modal (Both Ends Inclusive) -->
+  <div id="attendanceRangeModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+      <div class="bg-[#0f172a] text-white px-5 py-3.5 flex items-center justify-between">
+        <div>
+          <div class="font-bold text-sm">Log Attendance / Leave Date Range (Both Ends Included)</div>
+          <div class="text-[11px] text-sky-300">Creates Tracker rows for Present, Absent, Idle, Leave, Monthly Off, Weekly Off or Sunday Off</div>
+        </div>
+        <button id="closeAttRangeModal" class="text-slate-400 hover:text-white text-lg">&times;</button>
+      </div>
+      <form id="attendanceRangeForm" class="p-5 space-y-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Team Lead (TL) *</label>
+            <select id="arTL" required class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"></select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Status / Day Type *</label>
+            <select id="arType" required class="w-full rounded-lg border border-sky-400 bg-sky-50 px-3 py-2 font-bold text-[#004b8d]">
+              <option value="Leave">1. Leave (From Date &rarr; To Date)</option>
+              <option value="Monthly Off">2. Monthly Off</option>
+              <option value="Weekly Off">3. Weekly Off</option>
+              <option value="Sunday Off">4. Sunday Off</option>
+              <option value="Idle">5. Idle</option>
+              <option value="Absent">6. Absent</option>
+              <option value="Present">7. Present (Working Day)</option>
+              <option value="Join Back">8. Join Back / Active From Date (No prior Missing)</option>
+              <option value="Permanent Replacement">9. Left &amp; Permanently Replaced</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="arDateRow" class="grid grid-cols-2 gap-3">
+          <div>
+            <label id="arFromLabel" class="block font-semibold text-emerald-700 mb-1">From Date (Start — Included) *</label>
+            <input id="arFrom" type="date" required class="w-full rounded-lg border border-emerald-400 bg-emerald-50/40 px-3 py-2" />
+          </div>
+          <div id="arToWrap">
+            <label id="arToLabel" class="block font-semibold text-emerald-700 mb-1">To Date (End — Included) *</label>
+            <input id="arTo" type="date" required class="w-full rounded-lg border border-emerald-400 bg-emerald-50/40 px-3 py-2" />
+          </div>
+        </div>
+
+        <div id="arReplaceExtras" class="hidden grid grid-cols-2 gap-3 p-3 rounded-lg bg-rose-50 border border-rose-200">
+          <div>
+            <label class="block font-semibold text-rose-800 mb-1">Permanent Replacement Name *</label>
+            <input id="arPermRepName" placeholder="Full name of permanent replacement" class="w-full rounded-lg border border-rose-300 px-2.5 py-1.5 bg-white" />
+          </div>
+          <div>
+            <label class="block font-semibold text-rose-800 mb-1">Replacement Active From Date</label>
+            <input id="arPermRepStart" type="date" class="w-full rounded-lg border border-rose-300 px-2.5 py-1.5 bg-white" />
+          </div>
+        </div>
+
+        <div id="arDayCountBanner" class="px-3 py-2 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 font-semibold font-mono text-[11px]">
+          1 day selected (both start &amp; end dates included)
+        </div>
+
+        <div id="arPresentExtras" class="hidden grid grid-cols-2 gap-3 p-3 rounded-lg bg-emerald-50/60 border border-emerald-200">
+          <div>
+            <label class="block font-semibold text-emerald-800 mb-1">Link_ID / Site (Optional)</label>
+            <input id="arLinkId" placeholder="e.g. KHI9035-KHI0075" class="w-full rounded-lg border border-emerald-300 px-2.5 py-1.5 bg-white font-mono" />
+          </div>
+          <div>
+            <label class="block font-semibold text-emerald-800 mb-1">SOW (Optional)</label>
+            <input id="arSOW" list="sowDatalist" value="New Link" class="w-full rounded-lg border border-emerald-300 px-2.5 py-1.5 bg-white" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Delay / Reason</label>
+            <select id="arDelay" class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"></select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Remarks</label>
+            <input id="arRemarks" placeholder="e.g. Approved Leave / Monthly Off / Vehicle Pending" class="w-full rounded-lg border border-slate-300 px-3 py-2" />
+          </div>
+        </div>
+
+        <div class="space-y-1.5 pt-1">
+          <label class="flex items-center gap-2 text-slate-700 cursor-pointer">
+            <input id="arSkipExisting" type="checkbox" checked class="rounded accent-[#004b8d]" />
+            <span>Skip dates that already have a Tracker entry for this TL (avoid duplicates)</span>
+          </label>
+          <label id="arSyncResWrap" class="flex items-center gap-2 text-violet-800 font-medium cursor-pointer">
+            <input id="arSyncResource" type="checkbox" checked class="rounded accent-violet-600" />
+            <span>Also update Leave Start &amp; Return dates in <strong>Resources, Leave &amp; Teams</strong></span>
+          </label>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
+          <button type="button" id="cancelAttRangeModal" class="px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-100 font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-[#004b8d] hover:bg-sky-800 text-white font-bold shadow">
+            Record All Days in Tracker
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <datalist id="tlDatalist"></datalist>
   <datalist id="sowDatalist"></datalist>
+  <datalist id="placesDatalist"></datalist>
 
   <script src="seed-data.public.js"></script>
   <script src="seed-data.js" onerror="/* excluded in public production deploys */"></script>
   <script src="security-vault.js"></script>
   <script src="analytics.js"></script>
+  <script src="regional-factor.js"></script>
   <script src="excel-engine.js"></script>
   <script src="extra-views.js"></script>
   <script src="app.js"></script>

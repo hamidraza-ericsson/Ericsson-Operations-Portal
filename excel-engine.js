@@ -84,7 +84,7 @@ window.PortalExcel = (function () {
   // EXPORT #1: "Ericsson Operations Executive Portal Activities.xlsx"
   // Full multi-sheet Executive Portal Activities workbook
   // --------------------------------------------------------------------------
-  async function exportPortalActivitiesExcel(rawRows, tlDirectory, aspRoster, regionalResources, upperHierarchy, ericssonContacts) {
+  async function exportPortalActivitiesExcel(rawRows, tlDirectory, aspRoster, regionalResources, upperHierarchy, ericssonContacts, regionalSites) {
     if (typeof ExcelJS === 'undefined') {
       throw new Error('ExcelJS library failed to load. Please check internet connection.');
     }
@@ -92,7 +92,7 @@ window.PortalExcel = (function () {
     const A = window.PortalAnalytics;
     const enriched = A.enrichTracker(rawRows);
     const uniqueData = A.buildUniqueCompletedByTL(enriched, 'ALL');
-    const missingData = A.buildMissingTLMatrix(enriched, tlDirectory);
+    const missingData = A.buildMissingTLMatrix(enriched, tlDirectory, '', regionalResources);
 
     const wb = new ExcelJS.Workbook();
     wb.creator = 'Ericsson Operations Executive Portal Web';
@@ -282,14 +282,14 @@ window.PortalExcel = (function () {
     ];
 
     // ------------------------------------------------------------------------
-    // SHEET 4: Missing_TL_Alerts
+    // SHEET 4: Missing_TL_Alerts (Full Attendance: Present, Idle, Leave, M.Off, Absent, Missing)
     // ------------------------------------------------------------------------
     const wsMiss = wb.addWorksheet('Missing_TL_Alerts', {
-      views: [{ state: 'frozen', xSplit: 4, ySplit: 4 }],
+      views: [{ state: 'frozen', xSplit: 8, ySplit: 4 }],
       properties: { tabColor: { argb: 'FFDC2626' } }
     });
-    styleBanner(wsMiss, 'A1:AJ1', `MISSING DAILY ACTIVITY ALERTS — ${missingData.yearMonth} (UP TO DAY ${missingData.maxDay})`);
-    const missHeaders = ['Team Lead', 'Status', 'Logged', 'Missing'];
+    styleBanner(wsMiss, 'A1:AN1', `DAILY ATTENDANCE, LEAVE & MISSING ACTIVITY MATRIX — ${missingData.yearMonth} (UP TO DAY ${missingData.maxDay})`);
+    const missHeaders = ['Team Lead', 'Status', 'Present', 'Idle', 'Leave', 'Monthly Off', 'Absent', 'Missing'];
     for (let d = 1; d <= 31; d++) missHeaders.push(String(d));
     missHeaders.push('Compliance');
     wsMiss.getRow(4).values = missHeaders;
@@ -298,7 +298,7 @@ window.PortalExcel = (function () {
     missingData.matrix.forEach((m, idx) => {
       const rIdx = 5 + idx;
       const row = wsMiss.getRow(rIdx);
-      row.values = [m.tl, m.status, m.loggedDays, m.missingCount, ...m.days, m.compliance];
+      row.values = [m.tl, m.status, m.presentDays, m.idleDays, m.leaveDays, m.monthlyOffDays + m.weeklyOffDays, m.absentDays, m.missingCount, ...m.days, m.compliance];
       row.height = 20;
       for (let c = 1; c <= missHeaders.length; c++) {
         const cell = row.getCell(c);
@@ -306,10 +306,16 @@ window.PortalExcel = (function () {
         cell.border = thinBorder;
         if (c > 1) cell.alignment = { horizontal: 'center', vertical: 'middle' };
         const val = cell.value;
-        if (val === '✓') {
+        if (val === 'P') {
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GREEN_BG } };
           cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: GREEN_FG } };
-        } else if (val === 'MISS') {
+        } else if (val === 'L' || val === 'I') {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMBER_BG } };
+          cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: AMBER_FG } };
+        } else if (val === 'MO' || val === 'WO') {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEDE9FE' } };
+          cell.font = { name: 'Calibri', size: 8, bold: true, color: { argb: 'FF5B21B6' } };
+        } else if (val === 'A' || val === 'MISS') {
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: RED_BG } };
           cell.font = { name: 'Calibri', size: 8, bold: true, color: { argb: RED_FG } };
         }
@@ -324,7 +330,7 @@ window.PortalExcel = (function () {
       }
     });
     wsMiss.columns = [
-      { width: 20 }, { width: 10 }, { width: 9 }, { width: 9 },
+      { width: 20 }, { width: 10 }, { width: 9 }, { width: 7 }, { width: 8 }, { width: 11 }, { width: 8 }, { width: 9 },
       ...Array.from({ length: 31 }, () => ({ width: 5.5 })),
       { width: 20 }
     ];
@@ -546,8 +552,255 @@ window.PortalExcel = (function () {
     wsHlth.autoFilter = { from: 'A4', to: `H${Math.max(4, 4 + health.flagged.length)}` };
     wsHlth.columns = [{ width: 5 }, { width: 12 }, { width: 18 }, { width: 22 }, { width: 14 }, { width: 15 }, { width: 15 }, { width: 38 }];
 
+    // ------------------------------------------------------------------------
+    // SHEET 12: Regional_Factor (One-Sheet GPS Distance & E2E BOQ Calculator)
+    // ------------------------------------------------------------------------
+    addRegionalFactorSheet(wb, regionalSites);
+
     const buf = await wb.xlsx.writeBuffer();
     downloadBuffer(buf, 'Ericsson Operations Executive Portal Activities.xlsx');
+  }
+
+  // --------------------------------------------------------------------------
+  // HELPER: Build Live-Formula "Regional_Factor" Worksheet (Zones A-I + 19 BOQ)
+  // --------------------------------------------------------------------------
+  function addRegionalFactorSheet(wb, regionalSites) {
+    const R = window.PortalRegional;
+    if (!R) return;
+
+    const ws = wb.addWorksheet('Regional_Factor', {
+      views: [{ state: 'frozen', ySplit: 4 }],
+      properties: { tabColor: { argb: BLUE } }
+    });
+
+    styleBanner(ws, 'A1:R1', 'REGIONAL FACTOR, BY-ROAD DISTANCE, TRAVEL TIME & E2E BOQ CALCULATOR (ZONES A - I)');
+    ws.mergeCells('A2:R2');
+    ws.getCell('A2').value = 'Yellow cells (Cols B:H) = Site ID, Place Name, Latitude, Longitude, Mode & BOQ Item. White/Green cells = Distance (KM), Travel Time, Zone (A-I), Factor & Final PO.';
+    ws.getCell('A2').font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF475569' } };
+    ws.getRow(2).height = 20;
+
+    // Right-Side Reference Tables (Cols T:V)
+    const styleSubBanner = (ref, text) => {
+      ws.mergeCells(ref);
+      const cell = ws.getCell(ref.split(':')[0]);
+      cell.value = text;
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } };
+      cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    };
+    const styleRefHdr = (rowIdx) => {
+      for (let c = 20; c <= 22; c++) {
+        const cell = ws.getCell(rowIdx, c);
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BLUE } };
+        cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+        cell.border = thinBorder;
+      }
+    };
+
+    styleSubBanner('T4:V4', 'REGIONAL FACTOR TABLE (ZONES A - I)');
+    ws.getCell('T5').value = 'Zone'; ws.getCell('U5').value = 'Zone Definition'; ws.getCell('V5').value = 'Factor';
+    styleRefHdr(5);
+    R.ZONES.forEach((z, i) => {
+      const r = 6 + i;
+      ws.getCell(r, 20).value = z.zone;
+      ws.getCell(r, 21).value = z.def;
+      ws.getCell(r, 22).value = z.factor;
+      for (let c = 20; c <= 22; c++) {
+        ws.getCell(r, c).font = { name: 'Calibri', size: 9, bold: c === 20 };
+        ws.getCell(r, c).border = thinBorder;
+      }
+      ws.getCell(r, 20).alignment = { horizontal: 'center' };
+      ws.getCell(r, 22).alignment = { horizontal: 'center' };
+      ws.getCell(r, 22).numFmt = '0.0';
+    });
+
+    styleSubBanner('T17:V17', 'REFERENCE HUB GPS COORDINATES');
+    ws.getCell('T18').value = 'Hub'; ws.getCell('U18').value = 'Latitude'; ws.getCell('V18').value = 'Longitude';
+    styleRefHdr(18);
+    const hubsArr = [
+      ['Hyderabad', R.HUBS.hyderabad.lat, R.HUBS.hyderabad.lon],
+      ['Sukkur', R.HUBS.sukkur.lat, R.HUBS.sukkur.lon],
+      ['Karachi', R.HUBS.karachi.lat, R.HUBS.karachi.lon],
+      ['DG Khan', R.HUBS.dgkhan.lat, R.HUBS.dgkhan.lon]
+    ];
+    hubsArr.forEach((h, i) => {
+      const r = 19 + i;
+      ws.getCell(r, 20).value = h[0];
+      ws.getCell(r, 21).value = h[1];
+      ws.getCell(r, 22).value = h[2];
+      for (let c = 20; c <= 22; c++) {
+        ws.getCell(r, c).font = { name: 'Calibri', size: 9 };
+        ws.getCell(r, c).border = thinBorder;
+      }
+    });
+
+    styleSubBanner('T24:V24', 'E2E BOQ RATE CARD (PKR)');
+    ws.getCell('T25').value = '#'; ws.getCell('U25').value = 'BOQ Item'; ws.getCell('V25').value = 'E2E Rate (PKR)';
+    styleRefHdr(25);
+    R.BOQ_ITEMS.forEach((b, i) => {
+      const r = 26 + i;
+      ws.getCell(r, 20).value = b.id;
+      ws.getCell(r, 21).value = b.item;
+      ws.getCell(r, 22).value = b.rate;
+      for (let c = 20; c <= 22; c++) {
+        ws.getCell(r, c).font = { name: 'Calibri', size: 9 };
+        ws.getCell(r, c).border = thinBorder;
+      }
+      ws.getCell(r, 20).alignment = { horizontal: 'center' };
+      ws.getCell(r, 22).numFmt = '#,##0';
+    });
+
+    // Main Table Headers (Row 4, Cols A:R)
+    const headers = [
+      '#', 'Site / Link ID', 'Place / City Name', 'Latitude', 'Longitude',
+      'Area / Zone Mode', 'BOQ E2E Item', 'Qty',
+      'Dist Hyderabad (KM)', 'Dist Sukkur (KM)', 'Dist Karachi (KM)', 'Dist DG Khan (KM)',
+      'Travel Time (Nearest Hub)',
+      'Zone', 'Applicability', 'Factor', 'Base Rate (PKR)', 'Final PO Amount (PKR)'
+    ];
+    for (let c = 1; c <= headers.length; c++) {
+      ws.getCell(4, c).value = headers[c - 1];
+    }
+    styleHeaderRow(ws, 4, headers.length);
+
+    const seedRows = (Array.isArray(regionalSites) && regionalSites.length > 0) ? regionalSites : [
+      { siteId: 'KHI9035-KHI0075', place: 'Karachi', lat: 24.8607, lon: 67.0011, mode: 'Auto', boqItem: R.BOQ_ITEMS[2].item, qty: 1 },
+      { siteId: 'THL9150-THL5824', place: 'Nawabshah', lat: 26.2442, lon: 68.41, mode: 'Auto', boqItem: R.BOQ_ITEMS[0].item, qty: 1 },
+      { siteId: 'SUK9258-SUK5998', place: 'Larkana', lat: 27.559, lon: 68.212, mode: 'Auto', boqItem: R.BOQ_ITEMS[2].item, qty: 1 },
+      { siteId: 'DGK4401-FTM1022', place: 'Fort Munroe', lat: 29.9278, lon: 69.985, mode: 'Auto', boqItem: R.BOQ_ITEMS[1].item, qty: 1 }
+    ];
+
+    const totalRows = Math.max(100, seedRows.length + 25);
+    const YELLOW_INPUT = 'FFFFFBEB';
+
+    for (let i = 0; i < totalRows; i++) {
+      const r = 5 + i;
+      const src = seedRows[i];
+      ws.getRow(r).height = 20;
+      ws.getCell(r, 1).value = i + 1;
+      ws.getCell(r, 1).alignment = { horizontal: 'center', vertical: 'middle' };
+
+      const hasRealRoad = !!(src && src.roadMetrics && src.roadMetrics.source === 'road');
+      if (src) {
+        ws.getCell(r, 2).value = src.siteId || '';
+        ws.getCell(r, 3).value = src.place || '';
+        if (src.lat !== '' && src.lat !== null && src.lat !== undefined) ws.getCell(r, 4).value = Number(src.lat);
+        if (src.lon !== '' && src.lon !== null && src.lon !== undefined) ws.getCell(r, 5).value = Number(src.lon);
+        ws.getCell(r, 6).value = src.mode || 'Auto';
+        ws.getCell(r, 7).value = src.boqItem || R.BOQ_ITEMS[0].item;
+        ws.getCell(r, 8).value = Number(src.qty) || 1;
+      } else {
+        ws.getCell(r, 6).value = 'Auto';
+      }
+
+      // Distances (Cols I:L) -> Real By-Road KM if fetched in portal, else live Excel Haversine formula!
+      if (hasRealRoad) {
+        ws.getCell(r, 9).value = src.roadMetrics.hyderabad.km;
+        ws.getCell(r, 10).value = src.roadMetrics.sukkur.km;
+        ws.getCell(r, 11).value = src.roadMetrics.karachi.km;
+        ws.getCell(r, 12).value = src.roadMetrics.dgkhan.km;
+        const calc = R.calculateSiteApplicability(src);
+        ws.getCell(r, 13).value = `${calc.nearestHub}: ${calc.nearestTime} (Road)`;
+      } else {
+        ws.getCell(r, 9).value = { formula: `IF(OR(D${r}="",E${r}=""),"",ROUND(6371*ACOS(MAX(-1,MIN(1,COS(RADIANS($U$19))*COS(RADIANS(D${r}))*COS(RADIANS(E${r})-RADIANS($V$19))+SIN(RADIANS($U$19))*SIN(RADIANS(D${r}))))),1))` };
+        ws.getCell(r, 10).value = { formula: `IF(OR(D${r}="",E${r}=""),"",ROUND(6371*ACOS(MAX(-1,MIN(1,COS(RADIANS($U$20))*COS(RADIANS(D${r}))*COS(RADIANS(E${r})-RADIANS($V$20))+SIN(RADIANS($U$20))*SIN(RADIANS(D${r}))))),1))` };
+        ws.getCell(r, 11).value = { formula: `IF(OR(D${r}="",E${r}=""),"",ROUND(6371*ACOS(MAX(-1,MIN(1,COS(RADIANS($U$21))*COS(RADIANS(D${r}))*COS(RADIANS(E${r})-RADIANS($V$21))+SIN(RADIANS($U$21))*SIN(RADIANS(D${r}))))),1))` };
+        ws.getCell(r, 12).value = { formula: `IF(OR(D${r}="",E${r}=""),"",ROUND(6371*ACOS(MAX(-1,MIN(1,COS(RADIANS($U$22))*COS(RADIANS(D${r}))*COS(RADIANS(E${r})-RADIANS($V$22))+SIN(RADIANS($U$22))*SIN(RADIANS(D${r}))))),1))` };
+        ws.getCell(r, 13).value = { formula: `IF(I${r}="","",TEXT(MIN(I${r}:L${r})*1.25/55/24,"h""h ""m""m""")&" (Est.)")` };
+      }
+
+      // Live Zone Auto-Detection Formula (Col N, A-I including C-1)
+      ws.getCell(r, 14).value = {
+        formula:
+          `IF(AND(C${r}="",D${r}=""),"",` +
+          `IF(OR(F${r}="USF Area",ISNUMBER(SEARCH("usf",C${r}))),"I",` +
+          `IF(F${r}="Zone C-1 (Interior Sindh)","C-1",` +
+          `IF(OR(F${r}="DG Khan Surrounding",ISNUMBER(SEARCH("sakhi",C${r})),ISNUMBER(SEARCH("fort m",C${r})),ISNUMBER(SEARCH("taunsa",C${r})),ISNUMBER(SEARCH("tonsa",C${r}))),"G",` +
+          `IF(OR(F${r}="Punjab / Islamabad",F${r}="Karachi / Hyderabad City"),"A",` +
+          `IF(F${r}="Interior Sindh (Sukkur)",IF(J${r}="","E",IF(J${r}<=20,"E",IF(J${r}<=100,"F","H"))),` +
+          `IF(F${r}="Outside Hyderabad",IF(I${r}="","B",IF(I${r}<=15,"A",IF(I${r}<=100,"B",IF(I${r}<=200,"C","D")))),` +
+          `IF(D${r}="","A",` +
+          `IF(OR(K${r}<=35,I${r}<=18),"A",` +
+          `IF(AND(L${r}>12,L${r}<=110,E${r}<70.75,D${r}>=29.4,D${r}<=31.0),"G",` +
+          `IF(D${r}>=28.5,"A",` +
+          `IF(J${r}<I${r},IF(J${r}<=20,"E",IF(J${r}<=100,"F","H")),` +
+          `IF(I${r}<=100,"B",IF(I${r}<=200,"C","D"))))))))))))))`
+      };
+
+      // Applicability (O), Multiplier (P), Base Rate (Q) & Final PO (R)
+      ws.getCell(r, 15).value = { formula: `IF(N${r}="","",IF(N${r}="A","Base Rate (No Uplift)","Applicable (+"&TEXT((P${r}-1)*100,"0")&"%)"))` };
+      ws.getCell(r, 16).value = { formula: `IF(N${r}="","",IFERROR(INDEX($V$6:$V$15,MATCH(N${r},$T$6:$T$15,0)),1))` };
+      ws.getCell(r, 17).value = { formula: `IF(G${r}="","",IFERROR(INDEX($V$26:$V$44,MATCH(G${r},$U$26:$U$44,0)),0))` };
+      ws.getCell(r, 18).value = { formula: `IF(Q${r}="","",ROUND(Q${r}*IF(H${r}="",1,H${r})*P${r},0))` };
+
+      // Dropdown Validations
+      ws.getCell(r, 6).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: ['"Auto,Karachi / Hyderabad City,Punjab / Islamabad,Outside Hyderabad,Interior Sindh (Sukkur),Zone C-1 (Interior Sindh),DG Khan Surrounding,USF Area"']
+      };
+      ws.getCell(r, 7).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: ['=$U$26:$U$44']
+      };
+
+      for (let c = 1; c <= 18; c++) {
+        const cell = ws.getCell(r, c);
+        cell.font = { name: 'Calibri', size: 10, bold: c === 14 || c === 18 };
+        cell.border = thinBorder;
+        if (c >= 2 && c <= 8) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: YELLOW_INPUT } };
+      }
+      ws.getCell(r, 4).numFmt = '0.0000';
+      ws.getCell(r, 5).numFmt = '0.0000';
+      [9, 10, 11, 12].forEach(c => { ws.getCell(r, c).numFmt = '0.0'; ws.getCell(r, c).alignment = { horizontal: 'center' }; });
+      ws.getCell(r, 13).alignment = { horizontal: 'center' };
+      ws.getCell(r, 14).alignment = { horizontal: 'center' };
+      ws.getCell(r, 15).alignment = { horizontal: 'center' };
+      ws.getCell(r, 16).alignment = { horizontal: 'center' };
+      ws.getCell(r, 16).numFmt = '0.0';
+      ws.getCell(r, 17).numFmt = '#,##0';
+      ws.getCell(r, 18).numFmt = '#,##0';
+    }
+
+    const lastR = 4 + totalRows;
+    const totR = lastR + 1;
+    ws.getRow(totR).height = 24;
+    ws.getCell(totR, 2).value = 'GRAND TOTAL';
+    ws.getCell(totR, 17).value = { formula: `SUM(Q5:Q${lastR})` };
+    ws.getCell(totR, 18).value = { formula: `SUM(R5:R${lastR})` };
+    for (let c = 1; c <= 18; c++) {
+      const cell = ws.getCell(totR, c);
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ZEBRA } };
+      cell.font = { name: 'Calibri', size: 11, bold: true };
+      cell.border = { top: { style: 'medium', color: { argb: NAVY } }, bottom: { style: 'double', color: { argb: NAVY } } };
+      if (c === 17 || c === 18) cell.numFmt = '#,##0';
+    }
+
+    ws.columns = [
+      { width: 5 }, { width: 18 }, { width: 22 }, { width: 11 }, { width: 11 },
+      { width: 24 }, { width: 42 }, { width: 6 },
+      { width: 12 }, { width: 12 }, { width: 12 }, { width: 12 },
+      { width: 22 },
+      { width: 7 }, { width: 21 }, { width: 8 }, { width: 16 }, { width: 17 },
+      { width: 3 }, { width: 8 }, { width: 46 }, { width: 14 }
+    ];
+  }
+
+  // --------------------------------------------------------------------------
+  // EXPORT #3: Standalone "Regional_Factor_Distance_Calculator.xlsx"
+  // --------------------------------------------------------------------------
+  async function exportRegionalFactorExcel(regionalSites) {
+    if (typeof ExcelJS === 'undefined') {
+      throw new Error('ExcelJS library failed to load. Please check internet connection.');
+    }
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Ericsson Operations Executive Portal Web';
+    wb.created = new Date();
+    addRegionalFactorSheet(wb, regionalSites);
+    const buf = await wb.xlsx.writeBuffer();
+    downloadBuffer(buf, 'Regional_Factor_Distance_Calculator.xlsx');
   }
 
   // --------------------------------------------------------------------------
@@ -831,6 +1084,7 @@ window.PortalExcel = (function () {
   return {
     exportPortalActivitiesExcel,
     exportTLPaymentOrdersExcel,
+    exportRegionalFactorExcel,
     importPortalWorkbook
   };
 })();

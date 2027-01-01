@@ -487,7 +487,41 @@ window.PortalAnalytics = (function () {
     return { tlNames, byTL, summary, grand };
   }
 
-  function buildMissingTLMatrix(rows, tlDirectory, yearMonth) {
+  function expandDateRange(fromIso, toIso) {
+    if (!fromIso) return [];
+    const endIso = toIso || fromIso;
+    let d1 = new Date(fromIso + 'T00:00:00');
+    let d2 = new Date(endIso + 'T00:00:00');
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return [];
+    if (d2 < d1) { const tmp = d1; d1 = d2; d2 = tmp; }
+    const out = [];
+    const cur = new Date(d1.getTime());
+    let guard = 0;
+    while (cur <= d2 && guard < 120) {
+      const y = cur.getFullYear();
+      const m = String(cur.getMonth() + 1).padStart(2, '0');
+      const d = String(cur.getDate()).padStart(2, '0');
+      out.push(`${y}-${m}-${d}`);
+      cur.setDate(cur.getDate() + 1);
+      guard++;
+    }
+    return out;
+  }
+
+  function classifyDayRecord(r) {
+    const att = String(r.attendance || '').trim().toLowerCase();
+    const ws = String(r.workStatus || '').trim().toLowerCase();
+    const lk = String(r.linkId || '').trim().toLowerCase();
+    if (att === 'monthly off' || lk === 'monthly off') return 'MO';
+    if (att === 'weekly off' || att === 'sunday off' || att === 'off' || lk === 'weekly off' || lk === 'sunday off') return 'WO';
+    if (att === 'leave' || lk === 'leave') return 'L';
+    if (att === 'absent' || lk === 'absent') return 'A';
+    if (ws === 'idle' || lk === 'idle') return 'I';
+    if (ws === 'wnd') return 'P';
+    return 'P';
+  }
+
+  function buildMissingTLMatrix(rows, tlDirectory, yearMonth, regionalResources) {
     let ym = yearMonth;
     if (!ym) {
       const dates = rows.map(r => r.date).filter(Boolean).sort();
@@ -496,39 +530,101 @@ window.PortalAnalytics = (function () {
     const [yr, mo] = ym.split('-').map(Number);
     const daysInMonth = new Date(yr, mo, 0).getDate();
     const monthDates = rows.map(r => r.date).filter(d => d && d.startsWith(ym)).sort();
-    const maxDay = monthDates.length ? Number(monthDates[monthDates.length - 1].slice(8, 10)) : daysInMonth;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    let maxDay = monthDates.length ? Number(monthDates[monthDates.length - 1].slice(8, 10)) : 0;
+    if (todayIso.startsWith(ym)) {
+      maxDay = Math.max(maxDay, Number(todayIso.slice(8, 10)));
+    }
+    if (maxDay === 0) maxDay = daysInMonth;
 
-    const logged = new Map();
+    // Build lookup: tl -> Map(dayNumber -> status code; priority P > I > L > MO > WO > A)
+    const prio = { P: 6, I: 5, L: 4, MO: 3, WO: 2, A: 1 };
+    const dayStatusMap = new Map();
     rows.forEach((r) => {
       if (!r.date || !r.date.startsWith(ym) || !r.tl) return;
       const key = r.tl.trim().toLowerCase();
-      if (!logged.has(key)) logged.set(key, new Set());
-      logged.get(key).add(Number(r.date.slice(8, 10)));
-    });
-
-    const dirMap = new Map();
-    (tlDirectory || []).forEach(t => dirMap.set(t.name.trim().toLowerCase(), { name: t.name.trim(), status: t.status || 'Active' }));
-    rows.forEach(r => {
-      if (r.tl) {
-        const k = r.tl.trim().toLowerCase();
-        if (!dirMap.has(k)) dirMap.set(k, { name: r.tl.trim(), status: 'Active' });
+      const dayNum = Number(r.date.slice(8, 10));
+      const code = classifyDayRecord(r);
+      if (!dayStatusMap.has(key)) dayStatusMap.set(key, new Map());
+      const m = dayStatusMap.get(key);
+      if (!m.has(dayNum) || prio[code] > prio[m.get(dayNum)]) {
+        m.set(dayNum, code);
       }
     });
 
+    // Collect Active From (joiningDate) and Left Date from regionalResources + tlDirectory
+    const lifecycleMap = new Map();
+    (regionalResources || []).forEach(r => {
+      if (!r.name) return;
+      const k = r.name.trim().toLowerCase();
+      lifecycleMap.set(k, {
+        activeFrom: r.joiningDate || '',
+        leftDate: r.leftDate || '',
+        replacedBy: r.replacementFor || ''
+      });
+    });
+
+    const dirMap = new Map();
+    (tlDirectory || []).forEach(t => {
+      const k = t.name.trim().toLowerCase();
+      const lc = lifecycleMap.get(k) || {};
+      dirMap.set(k, {
+        name: t.name.trim(),
+        status: t.status || 'Active',
+        activeFrom: t.activeFrom || lc.activeFrom || '',
+        leftDate: t.leftDate || lc.leftDate || '',
+        replacedBy: t.replacedBy || lc.replacedBy || ''
+      });
+    });
+    rows.forEach(r => {
+      if (r.tl) {
+        const k = r.tl.trim().toLowerCase();
+        if (!dirMap.has(k)) {
+          const lc = lifecycleMap.get(k) || {};
+          dirMap.set(k, {
+            name: r.tl.trim(),
+            status: lc.leftDate ? 'Left Company' : 'Active',
+            activeFrom: lc.activeFrom || '',
+            leftDate: lc.leftDate || '',
+            replacedBy: lc.replacedBy || ''
+          });
+        }
+      }
+    });
+
+    const totals = { present: 0, idle: 0, leave: 0, monthlyOff: 0, weeklyOff: 0, absent: 0, missing: 0 };
+
     const matrix = Array.from(dirMap.values()).map((tlObj) => {
-      const set = logged.get(tlObj.name.toLowerCase()) || new Set();
-      const isActive = tlObj.status.toLowerCase() === 'active';
+      const dMap = dayStatusMap.get(tlObj.name.toLowerCase()) || new Map();
+      const stLow = String(tlObj.status || '').toLowerCase();
+      const isInactive = stLow === 'inactive';
+      const activeFrom = tlObj.activeFrom || '';
+      const leftDate = tlObj.leftDate || '';
       const days = [];
-      let loggedCount = 0;
-      let missCount = 0;
+      let presentDays = 0, idleDays = 0, leaveDays = 0, monthlyOffDays = 0, weeklyOffDays = 0, absentDays = 0;
+      let loggedCount = 0, missCount = 0;
       const missingDays = [];
 
       for (let d = 1; d <= 31; d++) {
-        if (d > daysInMonth || !isActive || d > maxDay) {
+        const dayIso = `${ym}-${String(d).padStart(2, '0')}`;
+        if (d > daysInMonth) {
           days.push('—');
-        } else if (set.has(d)) {
-          days.push('✓');
+        } else if (dMap.has(d)) {
+          const code = dMap.get(d);
+          days.push(code);
           loggedCount++;
+          if (code === 'P') presentDays++;
+          else if (code === 'I') idleDays++;
+          else if (code === 'L') leaveDays++;
+          else if (code === 'MO') monthlyOffDays++;
+          else if (code === 'WO') weeklyOffDays++;
+          else if (code === 'A') absentDays++;
+        } else if (leftDate && dayIso > leftDate) {
+          days.push('LEFT');
+        } else if (activeFrom && dayIso < activeFrom) {
+          days.push('—');
+        } else if (isInactive || d > maxDay) {
+          days.push('—');
         } else {
           days.push('MISS');
           missCount++;
@@ -536,18 +632,46 @@ window.PortalAnalytics = (function () {
         }
       }
 
+      totals.present += presentDays;
+      totals.idle += idleDays;
+      totals.leave += leaveDays;
+      totals.monthlyOff += monthlyOffDays;
+      totals.weeklyOff += weeklyOffDays;
+      totals.absent += absentDays;
+      totals.missing += missCount;
+
+      let compliance = 'Compliant';
+      if (leftDate && `${ym}-${String(maxDay).padStart(2, '0')}` > leftDate) {
+        compliance = `Left (${formatDisplayDate(leftDate)})`;
+      } else if (isInactive) {
+        compliance = 'Inactive';
+      } else if (missCount > 0) {
+        compliance = `MISSING ${missCount} DAY(S)`;
+      } else if (activeFrom && activeFrom.startsWith(ym)) {
+        compliance = `Active from ${formatDisplayDate(activeFrom)}`;
+      }
+
       return {
         tl: tlObj.name,
         status: tlObj.status,
+        activeFrom,
+        leftDate,
+        replacedBy: tlObj.replacedBy,
+        presentDays,
+        idleDays,
+        leaveDays,
+        monthlyOffDays,
+        weeklyOffDays,
+        absentDays,
         loggedDays: loggedCount,
         missingCount: missCount,
         missingDays,
         days,
-        compliance: !isActive ? 'Inactive' : (missCount === 0 ? 'Compliant' : `MISSING ${missCount} DAY(S)`)
+        compliance
       };
     });
 
-    return { yearMonth: ym, daysInMonth, maxDay, matrix };
+    return { yearMonth: ym, daysInMonth, maxDay, totals, matrix };
   }
 
   function buildTeamSummary(regionalResources) {
@@ -927,6 +1051,8 @@ window.PortalAnalytics = (function () {
     getYearMonth,
     getDayMonth,
     enrichTracker,
+    expandDateRange,
+    classifyDayRecord,
     buildUniqueCompletedByTL,
     buildMissingTLMatrix,
     buildTeamSummary,
